@@ -13,6 +13,8 @@ DATABASES = {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": BASE_DIR / "db.sqlite3",
         "OPTIONS": {"transaction_mode": "IMMEDIATE", "timeout": 10},
+        # A file, not the default in-memory DB, so the concurrency tests' threads get real connections.
+        "TEST": {"NAME": BASE_DIR / "test_db.sqlite3"},
     }
 }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
