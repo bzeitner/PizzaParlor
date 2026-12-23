@@ -86,3 +86,12 @@ class OrderApiTests(TestCase):
         advance = self.client.post(f'/api/orders/{created["id"]}/advance', data=json.dumps({"expected_version": created["version"]}), content_type="application/json")
         self.assertEqual((cancel.status_code, advance.status_code), (200, 409))
         self.assertEqual(cancel.json()["status"], OrderStatus.CANCELLED.label)
+
+    def test_non_object_bodies_are_rejected_with_400(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        for method, url in (("put", f'/api/orders/{created["id"]}'), ("delete", f'/api/orders/{created["id"]}'),
+                            ("post", f'/api/orders/{created["id"]}/advance'), ("post", "/api/preview")):
+            with self.subTest(method=method, url=url):
+                response = getattr(self.client, method)(url, data="[]", content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("JSON object", response.json()["error"]["message"])

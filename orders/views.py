@@ -21,9 +21,12 @@ def error(message, status=400, code="invalid_request"):
 
 def body(request):
     try:
-        return json.loads(request.body or b"{}")
+        data = json.loads(request.body or b"{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise PricingError("Request body must be valid JSON.") from None
+    if not isinstance(data, dict):
+        raise PricingError("Request body must be a JSON object.")
+    return data
 
 def canonical_hash(normalized):
     value = {**normalized, "tip": {**normalized["tip"], "value": str(normalized["tip"]["value"])}}

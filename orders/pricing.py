@@ -91,8 +91,12 @@ def normalize(payload):
         tip_value = Decimal(str(raw_tip.get("value", "0")))
     except (InvalidOperation, ValueError):
         raise PricingError("Tip must be a valid number.") from None
-    if not tip_value.is_finite() or tip_value < 0:
+    if not tip_value.is_finite():
+        raise PricingError("Tip must be a valid number.")
+    if tip_value < 0:
         raise PricingError("Tip cannot be negative.")
+    if tip_value.as_tuple().exponent < -2:
+        raise PricingError("Tip can have at most 2 decimal places.")
     if mode == "percentage" and tip_value > 100:
         raise PricingError("Tip percentage cannot exceed 100%.")
     if mode == "dollars" and tip_value > Decimal("10000"):

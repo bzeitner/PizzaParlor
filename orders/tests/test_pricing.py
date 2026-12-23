@@ -20,3 +20,13 @@ class PricingTests(SimpleTestCase):
         with self.assertRaisesRegex(PricingError, "duplicate"):
             normalize({"items": [{"size": "small", "quantity": 1, "toppings": ["onions", "onions"]}]})
 
+
+    def test_invalid_tips_get_specific_messages(self):
+        cases = {
+            "NaN": "valid number", "Infinity": "valid number", "abc": "valid number",
+            "-1": "negative", "2.005": "2 decimal places",
+        }
+        for value, message in cases.items():
+            for mode in ("dollars", "percentage"):
+                with self.subTest(value=value, mode=mode), self.assertRaisesRegex(PricingError, message):
+                    normalize({"items": [{"size": "small", "quantity": 1}], "tip": {"mode": mode, "value": value}})
