@@ -17,8 +17,19 @@ STATUS_NEXT = {
     OrderStatus.READY: OrderStatus.DELIVERED,
 }
 
-def error(message, status=400, code="invalid_request"):
-    return JsonResponse({"error": {"code": code, "message": message}}, status=status)
+def error(message, status=400, code="invalid_request", **extra):
+    return JsonResponse({"error": {"code": code, "message": message}, **extra}, status=status)
+
+def lifecycle_conflict(order):
+    """409 that says why the change was refused and includes the order as it is now."""
+    if order.status != OrderStatus.NOT_STARTED:
+        return error(f"The order is {order.get_status_display()} and can no longer be changed.", 409,
+                     "not_modifiable", order=order_payload(order))
+    return error("The order changed since you last loaded it. Review it and try again.", 409,
+                 "version_conflict", order=order_payload(order))
+
+def load(order_id):
+    return Order.objects.prefetch_related("items").get(pk=order_id)
 
 def body(request):
     try:
@@ -100,7 +111,7 @@ def order_collection(request):
         price = calculate(normalized)
         try:
             with transaction.atomic():
-                order = Order(idempotency_key=key, request_hash=digest)
+                order = Order(idempotency_key=key, request_hash=digest, content_hash=digest)
                 assign_price(order, normalized, price)
                 order.save()
                 replace_items(order, normalized["items"])
@@ -130,20 +141,30 @@ def order_detail(request, order_id):
             changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(
                 status=OrderStatus.CANCELLED, version=F("version") + 1
             )
-            if not changed:
-                return error("Order changed or the kitchen has already started it.", 409, "state_conflict")
+            order = load(order.pk)
+            # A retried cancel finds the order already cancelled: report success, not a conflict.
+            if not changed and order.status != OrderStatus.CANCELLED:
+                return lifecycle_conflict(order)
         else:
             normalized = normalize(data.get("order"))
+            digest = canonical_hash(normalized)
             price = calculate(normalized)
             with transaction.atomic():
                 changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(version=F("version") + 1)
-                if not changed:
-                    return error("Order changed or the kitchen has already started it.", 409, "state_conflict")
-                order.refresh_from_db()
-                assign_price(order, normalized, price)
-                order.save()
-                replace_items(order, normalized["items"])
-        return JsonResponse(order_payload(Order.objects.prefetch_related("items").get(pk=order.pk)))
+                if changed:
+                    order.refresh_from_db()
+                    assign_price(order, normalized, price)
+                    order.content_hash = digest
+                    order.save()
+                    replace_items(order, normalized["items"])
+            order = load(order.pk)
+            # A retried update finds its own contents already applied after the version it
+            # was based on: report success instead of a conflict.
+            already_applied = (order.content_hash == digest and order.version > expected
+                               and order.status != OrderStatus.CANCELLED)
+            if not changed and not already_applied:
+                return lifecycle_conflict(order)
+        return JsonResponse(order_payload(order))
     except PricingError as exc:
         return error(str(exc))
 

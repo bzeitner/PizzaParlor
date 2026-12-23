@@ -11,7 +11,8 @@ class OrderStatus(models.TextChoices):
 class Order(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     idempotency_key = models.CharField(max_length=128, unique=True)
-    request_hash = models.CharField(max_length=64)
+    request_hash = models.CharField(max_length=64)  # body of the original submission, for retries
+    content_hash = models.CharField(max_length=64, default="")  # current contents, for update retries
     status = models.CharField(max_length=20, choices=OrderStatus.choices, default=OrderStatus.NOT_STARTED)
     version = models.PositiveIntegerField(default=1)
     promo_codes = models.JSONField(default=list)

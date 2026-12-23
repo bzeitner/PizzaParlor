@@ -79,6 +79,9 @@ class OrderApiTests(TestCase):
         update = self.client.put(f'/api/orders/{created["id"]}', data=json.dumps({"expected_version": advanced["version"], "order": ORDER}), content_type="application/json")
         cancel = self.client.delete(f'/api/orders/{created["id"]}', data=json.dumps({"expected_version": advanced["version"]}), content_type="application/json")
         self.assertEqual((update.status_code, cancel.status_code), (409, 409))
+        for response in (update, cancel):
+            self.assertEqual(response.json()["error"]["code"], "not_modifiable")
+            self.assertEqual(response.json()["order"]["status"], "Started")
 
     def test_stale_version_loses_lifecycle_race(self):
         created = self.post_order(str(uuid.uuid4())).json()
@@ -101,3 +104,38 @@ class OrderApiTests(TestCase):
         self.assertEqual([s["id"] for s in menu["sizes"]], ["small", "medium", "large"])
         self.assertEqual(len(menu["toppings"]), 12)
         self.assertEqual(menu["tax_percent"], "6.5")
+
+    def cancel(self, order_id, version):
+        return self.client.delete(f"/api/orders/{order_id}", data=json.dumps({"expected_version": version}), content_type="application/json")
+
+    def put(self, order_id, version, payload):
+        return self.client.put(f"/api/orders/{order_id}", data=json.dumps({"expected_version": version, "order": payload}), content_type="application/json")
+
+    def test_retried_cancel_after_timeout_succeeds(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        first, retry = self.cancel(created["id"], created["version"]), self.cancel(created["id"], created["version"])
+        self.assertEqual((first.status_code, retry.status_code), (200, 200))
+        self.assertEqual(retry.json(), first.json())
+        self.assertEqual(retry.json()["status"], "Cancelled")
+
+    def test_retried_update_after_timeout_succeeds_without_a_second_change(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        replacement = {"items": [{"size": "large", "quantity": 1}]}
+        first, retry = self.put(created["id"], 1, replacement), self.put(created["id"], 1, replacement)
+        self.assertEqual((first.status_code, retry.status_code), (200, 200))
+        self.assertEqual(retry.json()["version"], 2)
+
+    def test_stale_update_with_different_contents_is_a_version_conflict(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        self.put(created["id"], 1, {"items": [{"size": "large", "quantity": 1}]})
+        stale = self.put(created["id"], 1, {"items": [{"size": "small", "quantity": 3}]})
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(stale.json()["error"]["code"], "version_conflict")
+        self.assertEqual(stale.json()["order"]["version"], 2)
+
+    def test_update_retry_does_not_revive_a_cancelled_order(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        self.cancel(created["id"], 1)
+        response = self.put(created["id"], 1, ORDER)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "not_modifiable")
