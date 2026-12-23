@@ -8,19 +8,19 @@
   <h1>Pizza Order Builder</h1><p class="lede">Build an order; the restaurant service calculates every price.</p>
   <section id="items"></section><button id="add" type="button">Add pizza</button>
   <section class="options">
-    <label>Promo code <input id="promo" placeholder="ILOVEPIZZA or SAVE5"></label>
+    <label>Promo code <input id="promo" placeholder="e.g. ILOVEPIZZA; separate several with commas"></label>
     <label>Tip <select id="tip-mode"><option value="percentage">Percent</option><option value="dollars">Dollars</option></select>
       <input id="tip-value" type="number" min="0" step="0.01" value="0"></label>
   </section>
-  <p id="message" role="alert"></p><section id="summary" aria-live="polite"></section>
-  <button id="submit" type="button">Send order</button>
+  <p id="message" role="alert"></p><p id="notes"></p><section id="summary" aria-live="polite"></section>
+  <button id="submit" type="button" disabled>Send order</button>
   <section id="placed" hidden><h2>Placed order</h2><p id="order-info"></p>
-    <button id="refresh" type="button">Refresh status</button><button id="update" type="button">Update from builder</button><button id="cancel" type="button">Cancel order</button>
+    <button id="refresh" type="button">Refresh status</button><button id="update" type="button" disabled>Update from builder</button><button id="cancel" type="button">Cancel order</button>
   </section>
 </main>
 <template id="item-template"><article class="item">
   <button class="remove" type="button" aria-label="Remove pizza">×</button>
-  <label>Size <select class="size"><option>small</option><option>medium</option><option>large</option></select></label>
+  <label>Size <select class="size"></select></label>
   <label>Quantity <input class="quantity" type="number" min="1" max="50" value="1"></label>
   <fieldset><legend>Toppings</legend><div class="toppings"></div></fieldset>
 </article></template>

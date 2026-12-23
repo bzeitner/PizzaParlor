@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -17,3 +18,5 @@ DATABASES = {
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 USE_TZ = True
 
+# Origins allowed to call the API from a browser: the builder's local addresses by default.
+BUILDER_ORIGINS = os.environ.get("BUILDER_ORIGINS", "http://localhost:8001,http://127.0.0.1:8001").split(",")
