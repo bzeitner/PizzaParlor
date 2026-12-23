@@ -13,7 +13,7 @@ function payload() {
   return {items: [...document.querySelectorAll(".item")].map(item => ({
     size: item.querySelector(".size").value, quantity: Number(item.querySelector(".quantity").value),
     toppings: [...item.querySelectorAll('.toppings input:checked')].map(x => x.value),
-  })), promo_code: document.querySelector("#promo").value,
+  })), promo_codes: document.querySelector("#promo").value.split(/[\s,]+/).filter(Boolean),
   tip: {mode: document.querySelector("#tip-mode").value, value: document.querySelector("#tip-value").value}};
 }
 function changed() { submissionKey = undefined; clearTimeout(previewTimer); previewTimer = setTimeout(preview, 150); }

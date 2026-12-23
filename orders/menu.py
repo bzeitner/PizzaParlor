@@ -42,6 +42,6 @@ DEFAULT_MENU = Menu(
     tax_rate=Decimal("0.065"),
     promos=_promos(
         PercentOff("ILOVEPIZZA", "0.10"),
-        AmountOffOver("SAVE5", "5.00", threshold="20.00"),
+        AmountOffOver("SAVE5", "5.00", threshold="20.00", excludes={"ILOVEPIZZA"}),
     ),
 )

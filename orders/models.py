@@ -14,7 +14,7 @@ class Order(models.Model):
     request_hash = models.CharField(max_length=64)
     status = models.CharField(max_length=20, choices=OrderStatus.choices, default=OrderStatus.NOT_STARTED)
     version = models.PositiveIntegerField(default=1)
-    promo_code = models.CharField(max_length=32, blank=True)
+    promo_codes = models.JSONField(default=list)
     tip_mode = models.CharField(max_length=16, blank=True)
     tip_value = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     subtotal_cents = models.PositiveIntegerField()

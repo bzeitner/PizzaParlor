@@ -37,7 +37,7 @@ def canonical_hash(normalized):
 def order_payload(order):
     normalized = {
         "items": [{"size": i.size, "quantity": i.quantity, "toppings": i.toppings} for i in order.items.all()],
-        "promo_code": order.promo_code,
+        "promo_codes": order.promo_codes,
         "tip": {"mode": order.tip_mode, "value": order.tip_value},
     }
     return {
@@ -54,7 +54,7 @@ def order_payload(order):
     }
 
 def assign_price(order, normalized, price):
-    order.promo_code = normalized["promo_code"]
+    order.promo_codes = normalized["promo_codes"]
     order.tip_mode = normalized["tip"]["mode"]
     order.tip_value = normalized["tip"]["value"]
     order.subtotal_cents = cents(price.subtotal)
@@ -75,7 +75,8 @@ def menu(request):
 def preview(request):
     try:
         normalized = normalize(body(request))
-        return JsonResponse({"price": calculate(normalized).as_dict(), "description": describe(normalized)})
+        price = calculate(normalized)
+        return JsonResponse({"price": price.as_dict(), "promo_notes": list(price.promo_notes), "description": describe(normalized)})
     except PricingError as exc:
         return error(str(exc))
 

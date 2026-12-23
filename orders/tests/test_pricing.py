@@ -4,13 +4,13 @@ from orders.pricing import PricingError, calculate, describe, normalize
 
 class PricingTests(SimpleTestCase):
     def test_exact_price_with_toppings_promo_tax_and_percentage_tip(self):
-        order = normalize({"items": [{"size": "large", "quantity": 2, "toppings": ["pepperoni", "bacon"]}], "promo_code": "ILOVEPIZZA", "tip": {"mode": "percentage", "value": "20"}})
+        order = normalize({"items": [{"size": "large", "quantity": 2, "toppings": ["pepperoni", "bacon"]}], "promo_codes": ["ILOVEPIZZA"], "tip": {"mode": "percentage", "value": "20"}})
         price = calculate(order)
         self.assertEqual((price.subtotal, price.discount, price.tax, price.tip, price.total), (Decimal("28.56"), Decimal("2.86"), Decimal("1.67"), Decimal("5.47"), Decimal("32.84")))
 
     def test_save5_requires_strictly_over_twenty(self):
-        at_threshold = normalize({"items": [{"size": "small", "quantity": 4}], "promo_code": "SAVE5"})
-        over_threshold = normalize({"items": [{"size": "small", "quantity": 5}], "promo_code": "SAVE5"})
+        at_threshold = normalize({"items": [{"size": "small", "quantity": 4}], "promo_codes": ["SAVE5"]})
+        over_threshold = normalize({"items": [{"size": "small", "quantity": 5}], "promo_codes": ["SAVE5"]})
         self.assertEqual(calculate(at_threshold).discount, Decimal("0.00"))
         self.assertEqual(calculate(over_threshold).discount, Decimal("5.00"))
 
@@ -30,3 +30,19 @@ class PricingTests(SimpleTestCase):
             for mode in ("dollars", "percentage"):
                 with self.subTest(value=value, mode=mode), self.assertRaisesRegex(PricingError, message):
                     normalize({"items": [{"size": "small", "quantity": 1}], "tip": {"mode": mode, "value": value}})
+
+    def test_ineligible_save5_explains_why_and_stays_attached(self):
+        price = calculate(normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": ["SAVE5"]}))
+        self.assertEqual(price.discount, Decimal("0.00"))
+        self.assertEqual(price.promo_notes, ("SAVE5 needs a subtotal over $20.00, so it is not applied.",))
+
+    def test_conflicting_promo_codes_are_rejected_in_either_order(self):
+        for codes in (["SAVE5", "ILOVEPIZZA"], ["ilovepizza", " save5 "]):
+            with self.subTest(codes=codes), self.assertRaisesRegex(PricingError, "cannot be combined"):
+                normalize({"items": [{"size": "large", "quantity": 2}], "promo_codes": codes})
+
+    def test_promo_codes_are_trimmed_case_insensitive_and_deduplicated(self):
+        order = normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": [" ilovepizza", "ILOVEPIZZA", ""]})
+        self.assertEqual(order["promo_codes"], ["ILOVEPIZZA"])
+        with self.assertRaisesRegex(PricingError, "PIZZA4FREE is not valid"):
+            normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": ["PIZZA4FREE"]})

@@ -21,6 +21,7 @@ class PriceResult:
     tax: Decimal
     tip: Decimal
     total: Decimal
+    promo_notes: tuple = ()
 
     def as_dict(self):
         return {name: f"{getattr(self, name):.2f}" for name in ("subtotal", "discount", "tax", "tip", "total")}
@@ -54,9 +55,7 @@ def normalize(payload, menu=DEFAULT_MENU):
             selected.append(name)
         items.append({"size": size, "quantity": quantity, "toppings": selected})
 
-    code = str(payload.get("promo_code") or "").strip().upper()
-    if code and code not in menu.promos:
-        raise PricingError("Promo code is not valid.")
+    codes = normalize_promo_codes(payload.get("promo_codes", []), menu)
     raw_tip = payload.get("tip") or {"mode": "dollars", "value": "0"}
     if not isinstance(raw_tip, dict):
         raise PricingError("Tip must include a mode and value.")
@@ -77,7 +76,23 @@ def normalize(payload, menu=DEFAULT_MENU):
         raise PricingError("Tip percentage cannot exceed 100%.")
     if mode == "dollars" and tip_value > Decimal("10000"):
         raise PricingError("Dollar tip is too large.")
-    return {"items": items, "promo_code": code, "tip": {"mode": mode, "value": money(tip_value)}}
+    return {"items": items, "promo_codes": codes, "tip": {"mode": mode, "value": money(tip_value)}}
+
+def normalize_promo_codes(raw_codes, menu):
+    if not isinstance(raw_codes, list) or not all(isinstance(code, str) for code in raw_codes):
+        raise PricingError("Promo codes must be a list of codes.")
+    codes = []
+    for raw in raw_codes:
+        code = raw.strip().upper()
+        if not code or code in codes:
+            continue
+        if code not in menu.promos:
+            raise PricingError(f"Promo code {raw.strip()} is not valid.")
+        for other in codes:
+            if other in menu.promos[code].excludes or code in menu.promos[other].excludes:
+                raise PricingError(f"{code} cannot be combined with {other}.")
+        codes.append(code)
+    return codes
 
 def calculate(normalized, menu=DEFAULT_MENU):
     subtotal = Decimal("0.00")
@@ -86,8 +101,15 @@ def calculate(normalized, menu=DEFAULT_MENU):
         unit = base + sum((base * menu.topping_categories[menu.toppings[name]] for name in item["toppings"]), Decimal("0.00"))
         subtotal += unit * item["quantity"]
     subtotal = money(subtotal)
-    promo = menu.promos.get(normalized["promo_code"])
-    discount = promo.discount(subtotal) if promo else Decimal("0.00")
+    discount, notes = Decimal("0.00"), []
+    for code in normalized["promo_codes"]:
+        promo = menu.promos[code]
+        reason = promo.ineligible_reason(subtotal)
+        if reason:
+            notes.append(reason)
+        else:
+            discount += promo.discount(subtotal)
+    discount = min(discount, subtotal)
     discounted = subtotal - discount
     tax = money(discounted * menu.tax_rate)
     tip_data = normalized["tip"]
@@ -95,7 +117,7 @@ def calculate(normalized, menu=DEFAULT_MENU):
         tip = money((discounted + tax) * tip_data["value"] / Decimal("100"))
     else:
         tip = money(tip_data["value"])
-    return PriceResult(subtotal, discount, tax, tip, money(discounted + tax + tip))
+    return PriceResult(subtotal, discount, tax, tip, money(discounted + tax + tip), tuple(notes))
 
 def describe(normalized):
     parts = []
