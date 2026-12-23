@@ -137,7 +137,13 @@ Promos are strategy objects (`orders/promos.py`) with three parts: `ineligible_r
 
 ### Deliberate cuts and next steps
 
-Within the timebox I used a plain static UI, no API framework, no auth, and an unprotected restaurant endpoint. I did not add Docker, generated OpenAPI, browser automation, menu administration, payments or automatic kitchen timing. The menu is a Python data module rather than database records, and idempotency keys never expire. Next I would move the menu into versioned database records, protect restaurant operations, expire old idempotency keys, add request logging, and use PostgreSQL in production.
+Within the timebox I used a plain static UI, no API framework, no auth, and an unprotected restaurant endpoint. I did not add Docker, generated OpenAPI, browser automation, menu administration, payments or automatic kitchen timing. The menu is a Python data module rather than database records, and idempotency keys never expire.
+
+Next I would:
+
+- **Make `expected_total` required** on submit and update. It is optional today so the API stays easy to call by hand; the builder always sends it, but another client that leaves it out skips the check that the charged total is the one shown.
+- **Limit order size:** a maximum number of line items per order and of toppings per pizza. Today only quantity (1–50) is limited, so a client could send an arbitrarily long list.
+- Move the menu into versioned database records, protect restaurant operations, expire old idempotency keys, add request logging, and use PostgreSQL in production.
 
 ## Tests and selected invariants
 
@@ -153,6 +159,10 @@ The suite targets what would charge a customer wrongly or lose an order:
 - **Input handling:** invalid tips get specific messages, and non-object bodies get `400` rather than a crash.
 
 Not covered: browser behavior (I checked the builder by hand: menu loading, promo notes, submit, double cancel), CORS, every invalid field permutation, multi-process contention (the race test uses threads in one process), large or abusive input, and accessibility.
+
+## Commit history
+
+Built locally without git; the history was split into logical commits afterwards, and the fixes after the review are real separate commits.
 
 ## AI usage
 
