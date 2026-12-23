@@ -1,6 +1,6 @@
 import hashlib
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from django.db import IntegrityError, transaction
 from django.db.models import F
@@ -27,6 +27,22 @@ def lifecycle_conflict(order):
                      "not_modifiable", order=order_payload(order))
     return error("The order changed since you last loaded it. Review it and try again.", 409,
                  "version_conflict", order=order_payload(order))
+
+def price_mismatch(data, price):
+    """409 response if the client says it showed a different total, else None."""
+    raw = data.get("expected_total")
+    if raw is None:
+        return None
+    try:
+        shown = Decimal(str(raw))
+    except InvalidOperation:
+        shown = None
+    if shown is None or not shown.is_finite() or isinstance(raw, bool):
+        raise PricingError('expected_total must be an amount such as "12.34".')
+    if shown != price.total:
+        return error(f"The total is now ${price.total:.2f}, not ${shown:.2f}. Review the order and send it again.",
+                     409, "price_mismatch", price=price.as_dict())
+    return None
 
 def load(order_id):
     return Order.objects.prefetch_related("items").get(pk=order_id)
@@ -101,7 +117,8 @@ def order_collection(request):
     if not key or len(key) > 128:
         return error("Idempotency-Key header is required and must be at most 128 characters.")
     try:
-        normalized = normalize(body(request))
+        data = body(request)
+        normalized = normalize(data)
         digest = canonical_hash(normalized)
         existing = Order.objects.filter(idempotency_key=key).first()
         if existing:
@@ -109,6 +126,9 @@ def order_collection(request):
                 return error("That idempotency key was already used for a different order.", 409, "idempotency_conflict")
             return JsonResponse(order_payload(existing))
         price = calculate(normalized)
+        mismatch = price_mismatch(data, price)
+        if mismatch:
+            return mismatch
         try:
             with transaction.atomic():
                 order = Order(idempotency_key=key, request_hash=digest, content_hash=digest)
@@ -149,6 +169,9 @@ def order_detail(request, order_id):
             normalized = normalize(data.get("order"))
             digest = canonical_hash(normalized)
             price = calculate(normalized)
+            mismatch = price_mismatch(data, price)
+            if mismatch:
+                return mismatch
             with transaction.atomic():
                 changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(version=F("version") + 1)
                 if changed:

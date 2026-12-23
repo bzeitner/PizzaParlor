@@ -139,3 +139,24 @@ class OrderApiTests(TestCase):
         response = self.put(created["id"], 1, ORDER)
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json()["error"]["code"], "not_modifiable")
+
+    def test_submission_rejects_a_total_the_customer_was_not_shown(self):
+        response = self.post_order(str(uuid.uuid4()), {**ORDER, "expected_total": "10.27"})
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "price_mismatch")
+        self.assertEqual(response.json()["price"]["total"], "10.28")
+        self.assertEqual(Order.objects.count(), 0)
+
+    def test_submission_and_update_accept_the_previewed_total(self):
+        shown = self.client.post("/api/preview", data=json.dumps(ORDER), content_type="application/json").json()["price"]["total"]
+        created = self.post_order(str(uuid.uuid4()), {**ORDER, "expected_total": shown})
+        self.assertEqual(created.status_code, 201)
+        replacement = {"items": [{"size": "large", "quantity": 1}]}
+        stale = self.client.put(f'/api/orders/{created.json()["id"]}', content_type="application/json",
+                                data=json.dumps({"expected_version": 1, "order": replacement, "expected_total": shown}))
+        self.assertEqual(stale.json()["error"]["code"], "price_mismatch")
+        self.assertEqual(Order.objects.get().total_cents, 1028)
+
+    def test_malformed_expected_total_is_a_400(self):
+        response = self.post_order(str(uuid.uuid4()), {**ORDER, "expected_total": "about ten"})
+        self.assertEqual(response.status_code, 400)
