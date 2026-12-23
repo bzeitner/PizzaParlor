@@ -1,0 +1,10 @@
+:root { color-scheme: light; font-family: system-ui, sans-serif; background: #fff8ed; color: #2d2118; }
+body { margin: 0; } main { max-width: 800px; margin: 2rem auto; padding: 0 1rem 4rem; }
+h1 { color: #a62818; margin-bottom: .25rem; } .lede { color: #68584c; }
+.item, .options, #summary, #placed { position: relative; background: white; border: 1px solid #dfd0c0; border-radius: 10px; padding: 1rem; margin: 1rem 0; }
+.remove { position: absolute; right: .75rem; top: .5rem; font-size: 1.4rem; border: 0; background: transparent; color: #2d2118; }
+label { display: inline-block; margin: .35rem .8rem .35rem 0; } fieldset { margin-top: 1rem; border: 0; padding: 0; }
+.toppings { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+button { cursor: pointer; padding: .55rem .85rem; border-radius: 6px; border: 1px solid #8f2619; background: #b83220; color: white; margin-right: .4rem; }
+input, select { padding: .4rem; } #message { color: #a11818; min-height: 1.4rem; }
+dl { display: grid; grid-template-columns: 1fr auto; gap: .35rem; } dt, dd { margin: 0; }
