@@ -10,7 +10,7 @@ from django.views.decorators.http import require_http_methods
 from .lifecycle import TransitionRefused, advance
 from .menu import DEFAULT_MENU
 from .models import LineItem, Order, OrderStatus
-from .pricing import PricingError, calculate, cents, describe, normalize
+from .pricing import ValidationError, calculate, cents, describe, normalize
 
 def error(message, status=400, code="invalid_request", **extra):
     return JsonResponse({"error": {"code": code, "message": message}, **extra}, status=status)
@@ -33,7 +33,7 @@ def price_mismatch(data, price):
     except InvalidOperation:
         shown = None
     if shown is None or not shown.is_finite() or isinstance(raw, bool):
-        raise PricingError('expected_total must be an amount such as "12.34".')
+        raise ValidationError('expected_total must be an amount such as "12.34".')
     if shown != price.total:
         return error(f"The total is now ${price.total:.2f}, not ${shown:.2f}. Review the order and send it again.",
                      409, "price_mismatch", price=price.as_dict())
@@ -46,9 +46,9 @@ def body(request):
     try:
         data = json.loads(request.body or b"{}")
     except (json.JSONDecodeError, UnicodeDecodeError):
-        raise PricingError("Request body must be valid JSON.") from None
+        raise ValidationError("Request body must be valid JSON.") from None
     if not isinstance(data, dict):
-        raise PricingError("Request body must be a JSON object.")
+        raise ValidationError("Request body must be a JSON object.")
     return data
 
 def canonical_hash(normalized):
@@ -99,7 +99,7 @@ def preview(request):
         normalized = normalize(body(request))
         price = calculate(normalized)
         return JsonResponse({"price": price.as_dict(), "promo_notes": list(price.promo_notes), "description": describe(normalized)})
-    except PricingError as exc:
+    except ValidationError as exc:
         return error(str(exc))
 
 @require_http_methods(["GET", "POST"])
@@ -136,7 +136,7 @@ def order_collection(request):
                 return error("That idempotency key was already used for a different order.", 409, "idempotency_conflict")
             return JsonResponse(order_payload(existing))
         return JsonResponse(order_payload(order), status=201)
-    except PricingError as exc:
+    except ValidationError as exc:
         return error(str(exc))
 
 @require_http_methods(["GET", "PUT", "DELETE"])
@@ -151,7 +151,7 @@ def order_detail(request, order_id):
         data = body(request)
         expected = data.get("expected_version")
         if isinstance(expected, bool) or not isinstance(expected, int):
-            raise PricingError("expected_version must be a whole number.")
+            raise ValidationError("expected_version must be a whole number.")
         if request.method == "DELETE":
             changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(
                 status=OrderStatus.CANCELLED, version=F("version") + 1
@@ -183,7 +183,7 @@ def order_detail(request, order_id):
             if not changed and not already_applied:
                 return lifecycle_conflict(order)
         return JsonResponse(order_payload(order))
-    except PricingError as exc:
+    except ValidationError as exc:
         return error(str(exc))
 
 @require_http_methods(["POST"])
@@ -191,11 +191,11 @@ def advance_order(request, order_id):
     try:
         expected = body(request).get("expected_version")
         if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
-            raise PricingError("expected_version must be a whole number.")
+            raise ValidationError("expected_version must be a whole number.")
         return JsonResponse(order_payload(load(advance(order_id, expected).pk)))
     except Order.DoesNotExist:
         return error("Order not found.", 404, "not_found")
     except TransitionRefused as exc:
         return error(str(exc), 409, "state_conflict", order=order_payload(exc.order))
-    except PricingError as exc:
+    except ValidationError as exc:
         return error(str(exc))

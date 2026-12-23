@@ -7,7 +7,7 @@ from fractions import Fraction
 from django.test import SimpleTestCase
 
 from orders.menu import DEFAULT_MENU
-from orders.pricing import PricingError, calculate, normalize
+from orders.pricing import ValidationError, calculate, normalize
 from orders.promos import AmountOffOver, Promo
 
 
@@ -130,11 +130,11 @@ class NewMenuItemsNeedNoPricingChanges(SimpleTestCase):
     def test_new_promo_with_its_own_condition_and_conflict(self):
         small = price([{"size": "xl", "quantity": 1}], ["BIG15"], menu=self.menu)
         self.assertEqual(small.promo_notes, ("BIG15 needs a subtotal of $100.00 or more.",))
-        with self.assertRaisesRegex(PricingError, "cannot be combined"):
+        with self.assertRaisesRegex(ValidationError, "cannot be combined"):
             normalize({"items": [{"size": "xl", "quantity": 7}], "promo_codes": ["SAVE5", "BIG15"]}, self.menu)
-        with self.assertRaisesRegex(PricingError, "cannot be combined"):
+        with self.assertRaisesRegex(ValidationError, "cannot be combined"):
             normalize({"items": [{"size": "xl", "quantity": 7}], "promo_codes": ["BIG10", "ILOVEPIZZA"]}, self.menu)
 
     def test_default_menu_is_unchanged(self):
-        with self.assertRaisesRegex(PricingError, "invalid size"):
+        with self.assertRaisesRegex(ValidationError, "invalid size"):
             normalize({"items": [{"size": "xl", "quantity": 1}]})

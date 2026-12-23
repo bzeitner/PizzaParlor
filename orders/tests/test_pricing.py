@@ -1,6 +1,6 @@
 from decimal import Decimal
 from django.test import SimpleTestCase
-from orders.pricing import PricingError, calculate, describe, normalize
+from orders.pricing import ValidationError, calculate, describe, normalize
 
 class PricingTests(SimpleTestCase):
     def test_exact_price_with_toppings_promo_tax_and_percentage_tip(self):
@@ -17,7 +17,7 @@ class PricingTests(SimpleTestCase):
     def test_description_and_duplicate_topping_validation(self):
         order = normalize({"items": [{"size": "small", "quantity": 1, "toppings": []}]})
         self.assertEqual(describe(order), "1 small pizza with no toppings.")
-        with self.assertRaisesRegex(PricingError, "duplicate"):
+        with self.assertRaisesRegex(ValidationError, "duplicate"):
             normalize({"items": [{"size": "small", "quantity": 1, "toppings": ["onions", "onions"]}]})
 
 
@@ -28,7 +28,7 @@ class PricingTests(SimpleTestCase):
         }
         for value, message in cases.items():
             for mode in ("dollars", "percentage"):
-                with self.subTest(value=value, mode=mode), self.assertRaisesRegex(PricingError, message):
+                with self.subTest(value=value, mode=mode), self.assertRaisesRegex(ValidationError, message):
                     normalize({"items": [{"size": "small", "quantity": 1}], "tip": {"mode": mode, "value": value}})
 
     def test_ineligible_save5_explains_why_and_stays_attached(self):
@@ -38,11 +38,11 @@ class PricingTests(SimpleTestCase):
 
     def test_conflicting_promo_codes_are_rejected_in_either_order(self):
         for codes in (["SAVE5", "ILOVEPIZZA"], ["ilovepizza", " save5 "]):
-            with self.subTest(codes=codes), self.assertRaisesRegex(PricingError, "cannot be combined"):
+            with self.subTest(codes=codes), self.assertRaisesRegex(ValidationError, "cannot be combined"):
                 normalize({"items": [{"size": "large", "quantity": 2}], "promo_codes": codes})
 
     def test_promo_codes_are_trimmed_case_insensitive_and_deduplicated(self):
         order = normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": [" ilovepizza", "ILOVEPIZZA", ""]})
         self.assertEqual(order["promo_codes"], ["ILOVEPIZZA"])
-        with self.assertRaisesRegex(PricingError, "PIZZA4FREE is not valid"):
+        with self.assertRaisesRegex(ValidationError, "PIZZA4FREE is not valid"):
             normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": ["PIZZA4FREE"]})
