@@ -1,0 +1,160 @@
+import hashlib
+import json
+from decimal import Decimal
+
+from django.db import IntegrityError, transaction
+from django.db.models import F
+from django.http import JsonResponse
+from django.views.decorators.http import require_http_methods
+
+from .models import LineItem, Order, OrderStatus
+from .pricing import PricingError, calculate, cents, describe, normalize
+
+STATUS_NEXT = {
+    OrderStatus.NOT_STARTED: OrderStatus.STARTED,
+    OrderStatus.STARTED: OrderStatus.READY,
+    OrderStatus.READY: OrderStatus.DELIVERED,
+}
+
+def error(message, status=400, code="invalid_request"):
+    return JsonResponse({"error": {"code": code, "message": message}}, status=status)
+
+def body(request):
+    try:
+        return json.loads(request.body or b"{}")
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise PricingError("Request body must be valid JSON.") from None
+
+def canonical_hash(normalized):
+    value = {**normalized, "tip": {**normalized["tip"], "value": str(normalized["tip"]["value"])}}
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+def order_payload(order):
+    normalized = {
+        "items": [{"size": i.size, "quantity": i.quantity, "toppings": i.toppings} for i in order.items.all()],
+        "promo_code": order.promo_code,
+        "tip": {"mode": order.tip_mode, "value": order.tip_value},
+    }
+    return {
+        "id": str(order.id), "status": order.get_status_display(), "version": order.version,
+        "order": {**normalized, "tip": {**normalized["tip"], "value": f'{order.tip_value:.2f}'}},
+        "description": describe(normalized),
+        "price": {
+            "subtotal": f"{Decimal(order.subtotal_cents) / 100:.2f}",
+            "discount": f"{Decimal(order.discount_cents) / 100:.2f}",
+            "tax": f"{Decimal(order.tax_cents) / 100:.2f}",
+            "tip": f"{Decimal(order.tip_cents) / 100:.2f}",
+            "total": f"{Decimal(order.total_cents) / 100:.2f}",
+        },
+    }
+
+def assign_price(order, normalized, price):
+    order.promo_code = normalized["promo_code"]
+    order.tip_mode = normalized["tip"]["mode"]
+    order.tip_value = normalized["tip"]["value"]
+    order.subtotal_cents = cents(price.subtotal)
+    order.discount_cents = cents(price.discount)
+    order.tax_cents = cents(price.tax)
+    order.tip_cents = cents(price.tip)
+    order.total_cents = cents(price.total)
+
+def replace_items(order, items):
+    order.items.all().delete()
+    LineItem.objects.bulk_create([LineItem(order=order, **item) for item in items])
+
+@require_http_methods(["POST"])
+def preview(request):
+    try:
+        normalized = normalize(body(request))
+        return JsonResponse({"price": calculate(normalized).as_dict(), "description": describe(normalized)})
+    except PricingError as exc:
+        return error(str(exc))
+
+@require_http_methods(["GET", "POST"])
+def order_collection(request):
+    if request.method == "GET":
+        with transaction.atomic():
+            orders = Order.objects.prefetch_related("items").order_by("-created_at", "id")
+            return JsonResponse({"orders": [order_payload(order) for order in orders]})
+    key = request.headers.get("Idempotency-Key", "").strip()
+    if not key or len(key) > 128:
+        return error("Idempotency-Key header is required and must be at most 128 characters.")
+    try:
+        normalized = normalize(body(request))
+        digest = canonical_hash(normalized)
+        existing = Order.objects.filter(idempotency_key=key).first()
+        if existing:
+            if existing.request_hash != digest:
+                return error("That idempotency key was already used for a different order.", 409, "idempotency_conflict")
+            return JsonResponse(order_payload(existing))
+        price = calculate(normalized)
+        try:
+            with transaction.atomic():
+                order = Order(idempotency_key=key, request_hash=digest)
+                assign_price(order, normalized, price)
+                order.save()
+                replace_items(order, normalized["items"])
+        except IntegrityError:
+            existing = Order.objects.get(idempotency_key=key)
+            if existing.request_hash != digest:
+                return error("That idempotency key was already used for a different order.", 409, "idempotency_conflict")
+            return JsonResponse(order_payload(existing))
+        return JsonResponse(order_payload(order), status=201)
+    except PricingError as exc:
+        return error(str(exc))
+
+@require_http_methods(["GET", "PUT", "DELETE"])
+def order_detail(request, order_id):
+    try:
+        order = Order.objects.prefetch_related("items").get(pk=order_id)
+    except Order.DoesNotExist:
+        return error("Order not found.", 404, "not_found")
+    if request.method == "GET":
+        return JsonResponse(order_payload(order))
+    try:
+        data = body(request)
+        expected = data.get("expected_version")
+        if isinstance(expected, bool) or not isinstance(expected, int):
+            raise PricingError("expected_version must be a whole number.")
+        if request.method == "DELETE":
+            changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(
+                status=OrderStatus.CANCELLED, version=F("version") + 1
+            )
+            if not changed:
+                return error("Order changed or the kitchen has already started it.", 409, "state_conflict")
+        else:
+            normalized = normalize(data.get("order"))
+            price = calculate(normalized)
+            with transaction.atomic():
+                changed = Order.objects.filter(pk=order.pk, status=OrderStatus.NOT_STARTED, version=expected).update(version=F("version") + 1)
+                if not changed:
+                    return error("Order changed or the kitchen has already started it.", 409, "state_conflict")
+                order.refresh_from_db()
+                assign_price(order, normalized, price)
+                order.save()
+                replace_items(order, normalized["items"])
+        return JsonResponse(order_payload(Order.objects.prefetch_related("items").get(pk=order.pk)))
+    except PricingError as exc:
+        return error(str(exc))
+
+@require_http_methods(["POST"])
+def advance_order(request, order_id):
+    try:
+        data = body(request)
+        expected = data.get("expected_version")
+        if isinstance(expected, bool) or not isinstance(expected, int):
+            raise PricingError("expected_version must be a whole number.")
+        order = Order.objects.get(pk=order_id)
+        next_status = STATUS_NEXT.get(order.status)
+        if not next_status:
+            return error("Order cannot be advanced from its current status.", 409, "state_conflict")
+        changed = Order.objects.filter(pk=order.pk, status=order.status, version=expected).update(status=next_status, version=F("version") + 1)
+        if not changed:
+            return error("Order changed before it could be advanced.", 409, "state_conflict")
+        return JsonResponse(order_payload(Order.objects.prefetch_related("items").get(pk=order.pk)))
+    except Order.DoesNotExist:
+        return error("Order not found.", 404, "not_found")
+    except PricingError as exc:
+        return error(str(exc))
+
