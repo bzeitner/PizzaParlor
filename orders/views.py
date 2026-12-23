@@ -7,15 +7,10 @@ from django.db.models import F
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
+from .lifecycle import TransitionRefused, advance
 from .menu import DEFAULT_MENU
 from .models import LineItem, Order, OrderStatus
 from .pricing import PricingError, calculate, cents, describe, normalize
-
-STATUS_NEXT = {
-    OrderStatus.NOT_STARTED: OrderStatus.STARTED,
-    OrderStatus.STARTED: OrderStatus.READY,
-    OrderStatus.READY: OrderStatus.DELIVERED,
-}
 
 def error(message, status=400, code="invalid_request", **extra):
     return JsonResponse({"error": {"code": code, "message": message}, **extra}, status=status)
@@ -194,20 +189,13 @@ def order_detail(request, order_id):
 @require_http_methods(["POST"])
 def advance_order(request, order_id):
     try:
-        data = body(request)
-        expected = data.get("expected_version")
-        if isinstance(expected, bool) or not isinstance(expected, int):
+        expected = body(request).get("expected_version")
+        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int)):
             raise PricingError("expected_version must be a whole number.")
-        order = Order.objects.get(pk=order_id)
-        next_status = STATUS_NEXT.get(order.status)
-        if not next_status:
-            return error("Order cannot be advanced from its current status.", 409, "state_conflict")
-        changed = Order.objects.filter(pk=order.pk, status=order.status, version=expected).update(status=next_status, version=F("version") + 1)
-        if not changed:
-            return error("Order changed before it could be advanced.", 409, "state_conflict")
-        return JsonResponse(order_payload(Order.objects.prefetch_related("items").get(pk=order.pk)))
+        return JsonResponse(order_payload(load(advance(order_id, expected).pk)))
     except Order.DoesNotExist:
         return error("Order not found.", 404, "not_found")
+    except TransitionRefused as exc:
+        return error(str(exc), 409, "state_conflict", order=order_payload(exc.order))
     except PricingError as exc:
         return error(str(exc))
-

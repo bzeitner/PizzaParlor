@@ -1,5 +1,7 @@
 import json
 import uuid
+from io import StringIO
+from django.core.management import CommandError, call_command
 from django.test import TestCase
 from orders.models import Order, OrderStatus
 
@@ -160,3 +162,24 @@ class OrderApiTests(TestCase):
     def test_malformed_expected_total_is_a_400(self):
         response = self.post_order(str(uuid.uuid4()), {**ORDER, "expected_total": "about ten"})
         self.assertEqual(response.status_code, 400)
+
+    def test_kitchen_can_advance_without_a_version_through_every_step(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        statuses = [self.client.post(f'/api/orders/{created["id"]}/advance', content_type="application/json").json()["status"] for _ in range(3)]
+        self.assertEqual(statuses, ["Started", "Ready for Pickup", "Delivered"])
+        done = self.client.post(f'/api/orders/{created["id"]}/advance', content_type="application/json")
+        self.assertEqual(done.status_code, 409)
+        self.assertEqual(done.json()["order"]["status"], "Delivered")
+
+    def test_cancelled_order_cannot_be_advanced(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        self.cancel(created["id"], 1)
+        self.assertEqual(self.client.post(f'/api/orders/{created["id"]}/advance', content_type="application/json").status_code, 409)
+
+    def test_advance_order_command(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        out = StringIO()
+        call_command("advance_order", created["id"], stdout=out)
+        self.assertIn("Started (version 2)", out.getvalue())
+        with self.assertRaisesRegex(CommandError, "No order"):
+            call_command("advance_order", str(uuid.uuid4()))
