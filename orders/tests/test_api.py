@@ -95,3 +95,9 @@ class OrderApiTests(TestCase):
                 response = getattr(self.client, method)(url, data="[]", content_type="application/json")
                 self.assertEqual(response.status_code, 400)
                 self.assertIn("JSON object", response.json()["error"]["message"])
+
+    def test_menu_endpoint_lists_every_size_and_topping(self):
+        menu = self.client.get("/api/menu").json()
+        self.assertEqual([s["id"] for s in menu["sizes"]], ["small", "medium", "large"])
+        self.assertEqual(len(menu["toppings"]), 12)
+        self.assertEqual(menu["tax_percent"], "6.5")

@@ -7,6 +7,7 @@ from django.db.models import F
 from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 
+from .menu import DEFAULT_MENU
 from .models import LineItem, Order, OrderStatus
 from .pricing import PricingError, calculate, cents, describe, normalize
 
@@ -65,6 +66,10 @@ def assign_price(order, normalized, price):
 def replace_items(order, items):
     order.items.all().delete()
     LineItem.objects.bulk_create([LineItem(order=order, **item) for item in items])
+
+@require_http_methods(["GET"])
+def menu(request):
+    return JsonResponse(DEFAULT_MENU.as_dict())
 
 @require_http_methods(["POST"])
 def preview(request):
