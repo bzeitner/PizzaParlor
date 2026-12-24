@@ -127,6 +127,33 @@ class OrderApiTests(TestCase):
         self.assertEqual((first.status_code, retry.status_code), (200, 200))
         self.assertEqual(retry.json()["version"], 2)
 
+    def test_matching_original_contents_are_not_an_update_retry_after_start(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        self.client.post(f'/api/orders/{created["id"]}/advance', content_type="application/json")
+        response = self.put(created["id"], 1, ORDER)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "not_modifiable")
+
+    def test_real_update_retry_succeeds_after_kitchen_starts(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        replacement = {"items": [{"size": "large", "quantity": 1}]}
+        self.assertEqual(self.put(created["id"], 1, replacement).status_code, 200)
+        self.client.post(f'/api/orders/{created["id"]}/advance', content_type="application/json")
+        response = self.put(created["id"], 1, replacement)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["status"], "Started")
+        self.assertEqual(response.json()["version"], 3)
+
+    def test_matching_contents_from_later_update_do_not_acknowledge_stale_request(self):
+        created = self.post_order(str(uuid.uuid4())).json()
+        replacement = {"items": [{"size": "large", "quantity": 1}]}
+        self.assertEqual(self.put(created["id"], 1, replacement).status_code, 200)
+        self.assertEqual(self.put(created["id"], 2, ORDER).status_code, 200)
+        response = self.put(created["id"], 1, ORDER)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "version_conflict")
+        self.assertEqual(response.json()["order"]["version"], 3)
+
     def test_stale_update_with_different_contents_is_a_version_conflict(self):
         created = self.post_order(str(uuid.uuid4())).json()
         self.put(created["id"], 1, {"items": [{"size": "large", "quantity": 1}]})

@@ -28,6 +28,12 @@ To run all tests:
 python manage.py test
 ```
 
+The browser preview regression test uses Node.js' built-in test runner (no npm dependencies):
+
+```bash
+node --test builder/tests/preview.test.js
+```
+
 To play the kitchen, advance an order one step:
 
 ```bash
@@ -83,7 +89,7 @@ Refusals:
 - `409 not_modifiable`: the kitchen has started (or finished) the order, or it is cancelled.
 - `409 version_conflict`: the order changed since the version the client sent; refresh from the included `order` and try again.
 
-Retries are safe. Cancelling an order that is already cancelled returns `200`. Re-sending an update whose contents are already in place at a newer version returns `200` without changing anything again.
+Retries are safe. Cancelling an order that is already cancelled returns `200`. Re-sending the last successful update with the same starting version and contents returns `200` without changing anything again, unless the order has since been cancelled. Other stale updates return `409`.
 
 ### Restaurant status simulation
 
@@ -131,7 +137,7 @@ Promos are strategy objects (`orders/promos.py`) with three parts: `ineligible_r
 
 **Submitting after a timeout.** Submission requires an idempotency key and stores a canonical hash of the normalized request. If a mobile client times out after the commit, it resends the same key and body and receives the original order instead of creating a second one. A key reused with different content is rejected, because silently returning the first order would hide a client bug. Two simultaneous retries are resolved by the unique constraint on the key; a test races four.
 
-**Updating or cancelling after a timeout.** Every customer change supplies `expected_version`. If a cancel succeeded but the response was lost, the retry finds the order already cancelled and gets `200`. If an update succeeded but the response was lost, the retry finds the same contents (by content hash) at a newer version and gets `200`. Anything else that fails the version check is a real conflict and gets `409 version_conflict` with the current order.
+**Updating or cancelling after a timeout.** Every customer change supplies `expected_version`. If a cancel succeeded but the response was lost, the retry finds the order already cancelled and gets `200`. When an update succeeds, its starting version and content hash are stored together. A retry of that last update must match both values and the order must not be cancelled. This permits a genuine retry after the kitchen starts, but rejects a stale request whose contents merely match a later order. Other conflicts return `409` with the current order.
 
 **Cancelling as the kitchen starts.** Start, update and cancel are each a conditional SQL update whose predicate includes the status (and version, for customer changes). SQLite serializes writers, so only one matching update can affect the row. If start wins, cancel gets `409 not_modifiable` with the order showing `Started`. If cancel wins, start gets `409`. A threaded test races the two 30 times on a file-backed database and checks that exactly one wins each time and the stored state matches. An order replacement performs the guard, price snapshot and line replacement in one `transaction.atomic()` block, so it cannot leave partial content. SQLite has no effective `SELECT FOR UPDATE`; compare-and-set avoids pretending it does.
 
@@ -156,9 +162,11 @@ The suite targets what would charge a customer wrongly or lose an order:
 - **One price:** preview equals submission; a submission or update with a different `expected_total` is refused and stores nothing.
 - **Retries:** one order per idempotency key, including concurrent retries; retried cancel and update succeed; a key reused with different content is refused.
 - **Lifecycle:** started orders cannot be changed, cancelled orders cannot be advanced, every kitchen step in order, and the cancel/start race with real threads.
-- **Input handling:** invalid tips get specific messages, and non-object bodies get `400` rather than a crash.
+- **Input handling:** invalid tips get specific messages, including falsey values supplied as the tip object, and non-object bodies get `400` rather than a crash.
+- **Migration:** legacy single-promo orders preserve their code and stored price on upgrade. Databases that had already applied the original destructive migration cannot recover discarded codes without a backup.
+- **Browser preview:** a delayed response arriving during the debounce after a form edit cannot re-enable submission.
 
-Not covered: browser behavior (I checked the builder by hand: menu loading, promo notes, submit, double cancel), CORS, every invalid field permutation, multi-process contention (the race test uses threads in one process), large or abusive input, and accessibility.
+Not covered: full browser automation (I checked the builder by hand: menu loading, promo notes, submit, double cancel), CORS, every invalid field permutation, multi-process contention (the race test uses threads in one process), large or abusive input, and accessibility.
 
 ## Commit history
 

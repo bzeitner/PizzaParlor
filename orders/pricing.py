@@ -56,7 +56,7 @@ def normalize(payload, menu=DEFAULT_MENU):
         items.append({"size": size, "quantity": quantity, "toppings": selected})
 
     codes = normalize_promo_codes(payload.get("promo_codes", []), menu)
-    raw_tip = payload.get("tip") or {"mode": "dollars", "value": "0"}
+    raw_tip = payload.get("tip", {"mode": "dollars", "value": "0"})
     if not isinstance(raw_tip, dict):
         raise ValidationError("Tip must include a mode and value.")
     mode = str(raw_tip.get("mode", "")).strip().lower()

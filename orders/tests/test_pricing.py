@@ -31,6 +31,13 @@ class PricingTests(SimpleTestCase):
                 with self.subTest(value=value, mode=mode), self.assertRaisesRegex(ValidationError, message):
                     normalize({"items": [{"size": "small", "quantity": 1}], "tip": {"mode": mode, "value": value}})
 
+    def test_missing_tip_defaults_to_zero_but_malformed_tips_are_rejected(self):
+        order = {"items": [{"size": "small", "quantity": 1}]}
+        self.assertEqual(calculate(normalize(order)).tip, Decimal("0.00"))
+        for tip in (None, False, 0, "", [], {}):
+            with self.subTest(tip=tip), self.assertRaisesRegex(ValidationError, "Tip"):
+                normalize({**order, "tip": tip})
+
     def test_ineligible_save5_explains_why_and_stays_attached(self):
         price = calculate(normalize({"items": [{"size": "small", "quantity": 1}], "promo_codes": ["SAVE5"]}))
         self.assertEqual(price.discount, Decimal("0.00"))

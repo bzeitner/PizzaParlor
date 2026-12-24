@@ -70,7 +70,11 @@ function setTotalCurrent(total) {
 
 function changed() {
   submissionKey = undefined;
+  // Invalidate in-flight previews immediately, even before the next request starts.
+  previewSeq++;
   setTotalCurrent(undefined);
+  $("#summary").textContent = "Updating total…";
+  $("#notes").textContent = "";
   clearTimeout(previewTimer);
   previewTimer = setTimeout(preview, 150);
 }
@@ -92,6 +96,7 @@ async function preview() {
     setTotalCurrent(p.total);
   } catch (error) {
     if (seq !== previewSeq) return;
+    setTotalCurrent(undefined);
     setMessage(error.message);
     $("#summary").innerHTML = "";
     $("#notes").textContent = "";

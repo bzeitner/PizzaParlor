@@ -3,6 +3,22 @@
 from django.db import migrations, models
 
 
+def copy_promo_codes(apps, schema_editor):
+    Order = apps.get_model('orders', 'Order')
+    orders = Order.objects.using(schema_editor.connection.alias)
+    for order in orders.exclude(promo_code='').iterator():
+        orders.filter(pk=order.pk).update(promo_codes=[order.promo_code])
+
+
+def restore_promo_code(apps, schema_editor):
+    Order = apps.get_model('orders', 'Order')
+    orders = Order.objects.using(schema_editor.connection.alias)
+    for order in orders.iterator():
+        if len(order.promo_codes) > 1:
+            raise RuntimeError('Cannot restore multiple promo codes to a single-code field.')
+        orders.filter(pk=order.pk).update(promo_code=order.promo_codes[0] if order.promo_codes else '')
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -10,13 +26,14 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveField(
-            model_name='order',
-            name='promo_code',
-        ),
         migrations.AddField(
             model_name='order',
             name='promo_codes',
             field=models.JSONField(default=list),
+        ),
+        migrations.RunPython(copy_promo_codes, restore_promo_code),
+        migrations.RemoveField(
+            model_name='order',
+            name='promo_code',
         ),
     ]

@@ -13,6 +13,7 @@ class Order(models.Model):
     idempotency_key = models.CharField(max_length=128, unique=True)
     request_hash = models.CharField(max_length=64)  # body of the original submission, for retries
     content_hash = models.CharField(max_length=64, default="")  # current contents, for update retries
+    last_update_from_version = models.PositiveIntegerField(null=True, blank=True)
     status = models.CharField(max_length=20, choices=OrderStatus.choices, default=OrderStatus.NOT_STARTED)
     version = models.PositiveIntegerField(default=1)
     promo_codes = models.JSONField(default=list)

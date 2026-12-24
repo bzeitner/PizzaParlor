@@ -173,15 +173,18 @@ def order_detail(request, order_id):
                     order.refresh_from_db()
                     assign_price(order, normalized, price)
                     order.content_hash = digest
+                    order.last_update_from_version = expected
                     order.save()
                     replace_items(order, normalized["items"])
-            order = load(order.pk)
-            # A retried update finds its own contents already applied after the version it
-            # was based on: report success instead of a conflict.
-            already_applied = (order.content_hash == digest and order.version > expected
-                               and order.status != OrderStatus.CANCELLED)
-            if not changed and not already_applied:
-                return lifecycle_conflict(order)
+                order = load(order.pk)
+                # A retry must match the last successful update's starting version and contents.
+                already_applied = (
+                    order.last_update_from_version == expected
+                    and order.content_hash == digest
+                    and order.status != OrderStatus.CANCELLED
+                )
+                if not changed and not already_applied:
+                    return lifecycle_conflict(order)
         return JsonResponse(order_payload(order))
     except ValidationError as exc:
         return error(str(exc))
