@@ -170,8 +170,10 @@ Not covered: full browser automation (I checked the builder by hand: menu loadin
 
 ## Commit history
 
-Built locally without git; the history was split into logical commits afterwards, and the fixes after the review are real separate commits.
+Built locally without git; the history was split into logical commits afterwards. The fixes after the review were committed as they were made, mostly one per fix; the final commit bundles four smaller fixes.
 
 ## AI usage
 
 I used ChatGPT/Codex to extract ambiguities from the exercise, draft implementation pieces and suggest lifecycle tests, and Claude Code to review the result and implement the review fixes (idempotent cancel and update retries, `expected_total`, the menu endpoint, promo conflicts, and the invariant tests). I rejected an initial row-locking approach using Django `select_for_update()` after checking current Django documentation: it has no locking effect on SQLite, so the implementation uses atomic conditional updates with versions instead. I manually verified the pricing order and cent results for a large two-pizza example (`$28.56` subtotal, `$2.86` discount, `$1.67` tax, `$5.47` tip, `$32.84` total) and encoded those values as an exact test rather than trusting generated arithmetic. The first version of the concurrency test let the kitchen win every race, so it never exercised the cancel path; I alternated which thread starts first and confirmed both outcomes occur.
+
+Claude Code's first idempotent-update implementation acknowledged any request whose contents matched the current order. I found two cases where that was wrong: a stale request after the kitchen started, and A→B→A edits. I fixed it by storing the version each update started from, with tests for both. I also replaced its destructive promo-code migration with one that copies existing codes, plus a migration test.
